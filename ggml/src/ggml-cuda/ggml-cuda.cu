@@ -526,7 +526,46 @@ struct ggml_cuda_pool_vmm : public ggml_cuda_pool {
             prop.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
             prop.location.id = device;
             CUmemGenericAllocationHandle handle;
-            CU_CHECK(cuMemCreate(&handle, reserve_size, &prop, 0));
+            const auto create_err = cuMemCreate(&handle, reserve_size, &prop, 0);
+            if (create_err != (decltype(create_err)) 0) {
+                int current_device = -1;
+                (void) cudaGetDevice(&current_device);
+
+                size_t device_free = 0;
+                size_t device_total = 0;
+                cudaError_t mem_info_err = cudaErrorInvalidDeviceFunction;
+                const bool switch_device = current_device >= 0 && current_device != device;
+                const cudaError_t set_device_err = switch_device ? cudaSetDevice(device) : cudaSuccess;
+
+                if (set_device_err == cudaSuccess) {
+                    mem_info_err = cudaMemGetInfo(&device_free, &device_total);
+                    if (switch_device) {
+                        (void) cudaSetDevice(current_device);
+                    }
+                }
+
+                GGML_LOG_ERROR(
+                        "%s: VMM cuMemCreate failed on device %d: request = %zu bytes (%.2f MiB), "
+                        "pool_available = %zu bytes (%.2f MiB), reserve_size = %zu bytes (%.2f MiB), "
+                        "granularity = %zu bytes (%.2f MiB), pool_used = %zu bytes (%.2f MiB), "
+                        "pool_size = %zu bytes (%.2f MiB), pool_max = %zu bytes (%.2f MiB), "
+                        "cudaMemGetInfo free/total = %zu/%zu bytes (%.2f/%.2f MiB), "
+                        "current_device = %d, set_device_status = %s, mem_info_status = %s\n",
+                        __func__,
+                        device,
+                        size, size / 1024.0 / 1024.0,
+                        avail, avail / 1024.0 / 1024.0,
+                        reserve_size, reserve_size / 1024.0 / 1024.0,
+                        granularity, granularity / 1024.0 / 1024.0,
+                        pool_used, pool_used / 1024.0 / 1024.0,
+                        pool_size, pool_size / 1024.0 / 1024.0,
+                        CUDA_POOL_VMM_MAX_SIZE, CUDA_POOL_VMM_MAX_SIZE / 1024.0 / 1024.0,
+                        device_free, device_total, device_free / 1024.0 / 1024.0, device_total / 1024.0 / 1024.0,
+                        current_device,
+                        cudaGetErrorString(set_device_err),
+                        cudaGetErrorString(mem_info_err));
+            }
+            CU_CHECK(create_err);
 
             // reserve virtual address space (if not already reserved)
             if (pool_addr == 0) {
