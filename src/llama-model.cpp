@@ -8,6 +8,7 @@
 #include "llama-cparams.h"
 #include "llama-model-loader.h"
 #include "moe-hot-cache/llama-moe-hot-cache.h"
+#include "moe-hot-cache/llama-moe-hot-cache-memory.h"
 
 #include "llama-kv-cache.h"
 #include "llama-kv-cache-iswa.h"
@@ -1020,6 +1021,7 @@ llama_model::llama_model(const llama_model_params & params) : params(params), pi
 }
 
 llama_model::~llama_model() {
+    llama_moe_hot_cache_unregister_memory_pressure_handler(*this);
     for (auto * lora : loras) {
         delete lora;
     }
@@ -2321,6 +2323,8 @@ llama_model_params llama_model_default_params() {
         /*.moe_hot_cache_auto_offload_kqv =*/ true,
         /*.moe_hot_cache_auto_swa_full =*/ true,
         /*.moe_hot_cache_auto_kv_unified =*/ false,
+        /*.moe_hot_cache_shrink_low_water_mib =*/ 0,
+        /*.moe_hot_cache_refill_min_gain_mib =*/ 256,
         /*.moe_hot_cache_layer_curve     =*/ 0.5f,
         /*.moe_hot_cache_weighting       =*/ nullptr,
         /*.progress_callback           =*/ nullptr,

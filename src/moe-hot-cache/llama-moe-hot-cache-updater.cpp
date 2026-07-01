@@ -1,6 +1,7 @@
 #include "llama-moe-hot-cache-updater.h"
 
 #include "llama-moe-hot-cache-builder.h"
+#include "llama-moe-hot-cache-memory.h"
 
 #include "llama-impl.h"
 #include "llama-model.h"
@@ -276,7 +277,12 @@ llama_moe_hot_cache_update_stats llama_moe_hot_cache_update_from_scored_observat
     llama_moe_hot_cache_update_stats stats;
     stats.update_rate = std::clamp(update_rate, 0.0, 1.0);
 
-    if (!model.moe_hot_cache || !model.moe_hot_cache->active()) {
+    if (!model.moe_hot_cache) {
+        return stats;
+    }
+    llama_moe_hot_cache_remember_observations(model, scored_observed);
+    if (!model.moe_hot_cache->active()) {
+        llama_moe_hot_cache_refill_after_update(model);
         return stats;
     }
 
@@ -295,6 +301,7 @@ llama_moe_hot_cache_update_stats llama_moe_hot_cache_update_from_scored_observat
             logged = true;
         }
         stats.active = true;
+        llama_moe_hot_cache_refill_after_update(model);
         return stats;
     }
 
@@ -371,6 +378,7 @@ llama_moe_hot_cache_update_stats llama_moe_hot_cache_update_from_scored_observat
             stats.candidates);
 
     if (stats.max_exchange == 0) {
+        llama_moe_hot_cache_refill_after_update(model);
         return stats;
     }
 
@@ -419,5 +427,6 @@ llama_moe_hot_cache_update_stats llama_moe_hot_cache_update_from_scored_observat
     }
 
     stats.layers_changed = changed_layers.size();
+    llama_moe_hot_cache_refill_after_update(model);
     return stats;
 }

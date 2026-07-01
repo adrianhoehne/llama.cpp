@@ -596,6 +596,8 @@ struct common_params {
     std::string moe_hot_cache_warmup_prompt; // prompt decoded once after load to warm MoE hot-cache CPU/GPU paths
     bool moe_hot_cache_auto_learn = false; // learn/fill MoE hot-cache from the warmup prompt when the cache file is not usable
     float moe_hot_cache_update_rate = 0.0f; // fraction of hot-cache entries to update after each completed server run
+    uint64_t moe_hot_cache_shrink_low_water_mib = 0; // runtime shrink low-water threshold, 0 = disabled
+    uint64_t moe_hot_cache_refill_min_gain_mib = 256; // minimum free MiB above reserve before refill
     float moe_hot_cache_layer_curve = 0.5f; // MoE hot-cache layer-pressure weighting curve, 0 = flat, 1 = aggressive
     std::string moe_hot_cache_weighting; // MoE hot-cache weighting mode
 
