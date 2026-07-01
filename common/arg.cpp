@@ -2618,6 +2618,28 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_env("LLAMA_ARG_MOE_HOT_CACHE_AUTO_RESERVE_MIB"));
     add_opt(common_arg(
+        {"--moe-hot-cache-shrink-low-water-mib"}, "N",
+        string_format("experimental: shrink hot-cache before graph allocation when a lane has less than N MiB free, 0 = disabled (default: %zu)", (size_t) params.moe_hot_cache_shrink_low_water_mib),
+        [](common_params & params, const std::string & value_str) {
+            const int64_t value = std::stoll(value_str);
+            if (value < 0) {
+                throw std::invalid_argument("invalid value");
+            }
+            params.moe_hot_cache_shrink_low_water_mib = uint64_t(value);
+        }
+    ).set_env("LLAMA_ARG_MOE_HOT_CACHE_SHRINK_LOW_WATER_MIB"));
+    add_opt(common_arg(
+        {"--moe-hot-cache-refill-min-gain-mib"}, "N",
+        string_format("experimental: minimum free MiB above lane reserve before a shrunken hot-cache is refilled (default: %zu)", (size_t) params.moe_hot_cache_refill_min_gain_mib),
+        [](common_params & params, const std::string & value_str) {
+            const int64_t value = std::stoll(value_str);
+            if (value < 0) {
+                throw std::invalid_argument("invalid value");
+            }
+            params.moe_hot_cache_refill_min_gain_mib = uint64_t(value);
+        }
+    ).set_env("LLAMA_ARG_MOE_HOT_CACHE_REFILL_MIN_GAIN_MIB"));
+    add_opt(common_arg(
         {"--moe-hot-cache-second-device"}, "DEV",
         "experimental: backend device for the optional second MoE hot-cache expert lane",
         [](common_params & params, const std::string & value) {

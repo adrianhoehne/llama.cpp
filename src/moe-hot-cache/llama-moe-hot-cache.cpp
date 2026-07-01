@@ -3,6 +3,7 @@
 #include "llama-moe-hot-cache-budget.h"
 #include "llama-moe-hot-cache-builder.h"
 #include "llama-moe-hot-cache-common.h"
+#include "llama-moe-hot-cache-memory.h"
 #include "llama-moe-hot-cache-parser.h"
 #include "llama-moe-hot-cache-planner.h"
 #include "llama-moe-hot-cache-updater.h"
@@ -16,6 +17,7 @@
 #include <limits>
 #include <stdexcept>
 #include <unordered_set>
+#include <utility>
 
 namespace {
 
@@ -278,8 +280,10 @@ void llama_moe_hot_cache_init(llama_model & model, const llama_model_params & pa
 
     std::vector<ggml_backend_dev_t> cache_devs;
     std::vector<size_t> lane_budgets;
+    std::vector<uint64_t> lane_reserve_mib;
     cache_devs.reserve(lane_requests.size());
     lane_budgets.reserve(lane_requests.size());
+    lane_reserve_mib.reserve(lane_requests.size());
 
     std::unordered_set<ggml_backend_dev_t> seen_devs;
     for (size_t lane = 0; lane < lane_requests.size(); ++lane) {
@@ -303,6 +307,7 @@ void llama_moe_hot_cache_init(llama_model & model, const llama_model_params & pa
 
         cache_devs.push_back(dev);
         lane_budgets.push_back(budget_bytes);
+        lane_reserve_mib.push_back(request.reserve_mib);
     }
 
     const auto strategy = llama_moe_hot_cache_parse_device_strategy(params.moe_hot_cache_device_strategy);
@@ -337,7 +342,22 @@ void llama_moe_hot_cache_init(llama_model & model, const llama_model_params & pa
         return;
     }
 
-    model.moe_hot_cache = llama_moe_hot_cache_build_multi(model, plan, cache_devs);
+    auto cache = llama_moe_hot_cache_build_multi(model, plan, cache_devs);
+    cache->rebuild.observed = observed;
+    cache->rebuild.expert_sizes = sizes;
+    cache->rebuild.original_lane_budgets = lane_budgets;
+    cache->rebuild.current_lane_budgets = lane_budgets;
+    cache->rebuild.current_lane_used.reserve(plan.lanes.size());
+    for (const auto & lane : plan.lanes) {
+        cache->rebuild.current_lane_used.push_back(lane.used_bytes);
+    }
+    cache->rebuild.lane_reserve_mib = lane_reserve_mib;
+    cache->rebuild.device_strategy = strategy;
+    cache->rebuild.shrink_low_water_mib = params.moe_hot_cache_shrink_low_water_mib;
+    cache->rebuild.refill_min_gain_mib = params.moe_hot_cache_refill_min_gain_mib;
+    cache->rebuild.valid = true;
+    model.moe_hot_cache = std::move(cache);
+    llama_moe_hot_cache_register_memory_pressure_handler(model);
 }
 
 void llama_moe_hot_cache_init_after_model_load(llama_model & model, const llama_model_params & params) {

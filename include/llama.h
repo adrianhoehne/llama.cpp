@@ -328,6 +328,8 @@ extern "C" {
         bool moe_hot_cache_auto_offload_kqv;
         bool moe_hot_cache_auto_swa_full;
         bool moe_hot_cache_auto_kv_unified;
+        uint64_t moe_hot_cache_shrink_low_water_mib;
+        uint64_t moe_hot_cache_refill_min_gain_mib;
         float moe_hot_cache_layer_curve;
         const char * moe_hot_cache_weighting;
 

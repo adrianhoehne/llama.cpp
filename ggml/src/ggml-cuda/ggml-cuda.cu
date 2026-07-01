@@ -4,6 +4,7 @@
 
 #include "ggml-cuda/allreduce.cuh"
 #include "ggml-cuda/common.cuh"
+#include "ggml-cuda/memory-pressure.cuh"
 #include "ggml-cuda/acc.cuh"
 #include "ggml-cuda/add-id.cuh"
 #include "ggml-cuda/arange.cuh"
@@ -526,7 +527,7 @@ struct ggml_cuda_pool_vmm : public ggml_cuda_pool {
             prop.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
             prop.location.id = device;
             CUmemGenericAllocationHandle handle;
-            const auto create_err = cuMemCreate(&handle, reserve_size, &prop, 0);
+            auto create_err = cuMemCreate(&handle, reserve_size, &prop, 0);
             if (create_err != (decltype(create_err)) 0) {
                 int current_device = -1;
                 (void) cudaGetDevice(&current_device);
@@ -544,7 +545,7 @@ struct ggml_cuda_pool_vmm : public ggml_cuda_pool {
                     }
                 }
 
-                GGML_LOG_ERROR(
+                GGML_LOG_WARN(
                         "%s: VMM cuMemCreate failed on device %d: request = %zu bytes (%.2f MiB), "
                         "pool_available = %zu bytes (%.2f MiB), reserve_size = %zu bytes (%.2f MiB), "
                         "granularity = %zu bytes (%.2f MiB), pool_used = %zu bytes (%.2f MiB), "
@@ -564,6 +565,17 @@ struct ggml_cuda_pool_vmm : public ggml_cuda_pool {
                         current_device,
                         cudaGetErrorString(set_device_err),
                         cudaGetErrorString(mem_info_err));
+
+                const size_t released = ggml_cuda_release_memory_pressure(device, reserve_size, device_free);
+                if (released > 0) {
+                    GGML_LOG_WARN(
+                            "%s: memory pressure callback released %.2f MiB on device %d; retrying VMM cuMemCreate for %.2f MiB\n",
+                            __func__,
+                            released / 1024.0 / 1024.0,
+                            device,
+                            reserve_size / 1024.0 / 1024.0);
+                    create_err = cuMemCreate(&handle, reserve_size, &prop, 0);
+                }
             }
             CU_CHECK(create_err);
 
@@ -5817,6 +5829,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     }
     if (strcmp(name, "ggml_backend_unregister_host_buffer") == 0) {
         return (void *)ggml_backend_cuda_unregister_host_buffer;
+    }
+    if (strcmp(name, "ggml_backend_cuda_set_memory_pressure_callback") == 0) {
+        return (void *)ggml_backend_cuda_set_memory_pressure_callback;
     }
     if (strcmp(name, "ggml_backend_get_features") == 0) {
         return (void *)ggml_backend_cuda_get_features;
