@@ -20,6 +20,14 @@ static llama_moe_hot_cache_layer make_layer(uint32_t n_expert, uint32_t n_hot, c
     return layer;
 }
 
+static llama_moe_hot_cache_layer_lane make_lane(uint32_t n_expert, uint32_t n_hot, const std::vector<int32_t> & hot_id_map) {
+    llama_moe_hot_cache_layer_lane lane;
+    lane.n_expert = n_expert;
+    lane.n_hot = n_hot;
+    lane.hot_id_map_host = hot_id_map;
+    return lane;
+}
+
 static void test_current_hot_experts_returns_cache_order_and_ignores_invalid_ids() {
     const auto layer = make_layer(5, 3, { 2, -1, 0, 1, 7 });
 
@@ -72,6 +80,27 @@ static void test_plan_layer_replacements_ignores_invalid_and_zero_hits() {
     require(candidates.empty());
 }
 
+static void test_plan_layer_replacements_accepts_lane_cache() {
+    const auto lane = make_lane(5, 2, { -1, 1, -1, 0, -1 });
+    const llama_moe_hot_cache_expert_hit_map hits = {
+        { 1, 10  },
+        { 2, 200 },
+        { 3, 5   },
+        { 4, 150 },
+    };
+
+    const auto candidates = llama_moe_hot_cache_plan_layer_replacements(3, lane, hits);
+
+    require(candidates.size() == 2);
+    require(candidates[0].layer == 3);
+    require(candidates[0].evict_expert == 3);
+    require(candidates[0].add_expert == 2);
+    require(candidates[0].cache_id == 0);
+    require(candidates[1].evict_expert == 1);
+    require(candidates[1].add_expert == 4);
+    require(candidates[1].cache_id == 1);
+}
+
 static void test_sort_replacement_candidates_uses_gain_then_layer_then_add_expert() {
     std::vector<llama_moe_hot_cache_replacement_candidate> candidates = {
         { 2, 0, 4, 0, 100, 10 },
@@ -97,6 +126,7 @@ int main() {
     test_current_hot_experts_returns_cache_order_and_ignores_invalid_ids();
     test_plan_layer_replacements_pairs_best_adds_with_worst_evictions();
     test_plan_layer_replacements_ignores_invalid_and_zero_hits();
+    test_plan_layer_replacements_accepts_lane_cache();
     test_sort_replacement_candidates_uses_gain_then_layer_then_add_expert();
     test_update_max_exchange_clamps_rate_and_ceilings();
     return 0;
