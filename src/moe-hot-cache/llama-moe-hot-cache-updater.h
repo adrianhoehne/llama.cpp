@@ -24,7 +24,15 @@ struct llama_moe_hot_cache_replacement_candidate {
 using llama_moe_hot_cache_expert_hit_map = std::unordered_map<uint32_t, uint64_t>;
 
 std::vector<uint32_t> llama_moe_hot_cache_current_hot_experts(
+        const llama_moe_hot_cache_layer_lane & layer);
+
+std::vector<uint32_t> llama_moe_hot_cache_current_hot_experts(
         const llama_moe_hot_cache_layer & layer);
+
+std::vector<llama_moe_hot_cache_replacement_candidate> llama_moe_hot_cache_plan_layer_replacements(
+        uint32_t layer,
+        const llama_moe_hot_cache_layer_lane & cache_layer,
+        const llama_moe_hot_cache_expert_hit_map & expert_hits);
 
 std::vector<llama_moe_hot_cache_replacement_candidate> llama_moe_hot_cache_plan_layer_replacements(
         uint32_t layer,
