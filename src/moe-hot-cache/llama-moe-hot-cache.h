@@ -83,6 +83,21 @@ struct llama_moe_hot_cache_update_stats {
     size_t layers_changed = 0;
 };
 
+struct llama_moe_hot_cache_rebuild_state {
+    std::vector<llama_moe_hot_cache_entry> observed;
+    std::vector<llama_moe_hot_cache_expert_size> expert_sizes;
+    std::vector<size_t> original_lane_budgets;
+    std::vector<size_t> current_lane_budgets;
+    std::vector<size_t> current_lane_used;
+    std::vector<uint64_t> lane_reserve_mib;
+    llama_moe_hot_cache_device_strategy device_strategy = llama_moe_hot_cache_device_strategy::warm;
+    uint64_t shrink_low_water_mib = 0;
+    uint64_t refill_min_gain_mib = 256;
+    uint64_t generation = 1;
+    bool valid = false;
+    bool memory_pressure_shrunk = false;
+};
+
 enum class llama_moe_hot_cache_weighting_mode {
     pressure,
     smooth_pressure,
@@ -186,6 +201,7 @@ struct llama_moe_hot_cache {
     std::vector<ggml_backend_dev_t> devices;
     std::vector<ggml_context_ptr> ctxs;
     std::vector<ggml_backend_buffer_ptr> bufs;
+    llama_moe_hot_cache_rebuild_state rebuild;
 
     bool active() const {
         for (const auto & layer : layers) {

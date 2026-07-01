@@ -142,6 +142,8 @@ Notes:
 
 - `--moe-hot-cache-max-mib -1` auto-sizes a lane from currently free VRAM minus its reserve.
 - `--moe-hot-cache-max-mib 0` disables the primary expert lane while keeping secondary or tertiary expert lanes available.
+- `--moe-hot-cache-shrink-low-water-mib N` enables runtime hot-cache shrinking and shrinks before graph allocation when a lane has less than `N` MiB free. The default is `0`, so runtime shrinking is disabled unless this argument is set.
+- `--moe-hot-cache-refill-min-gain-mib N` refills a shrunken hot-cache only when at least `N` MiB above the lane reserve is free. The default is `256`.
 - `--moe-hot-cache-device-strategy even-split` is the recommended multi-GPU default. It assigns contiguous layer bands to lanes, then fills each owned band evenly within the lane budget.
 - `--moe-hot-cache-warmup-prompt "..."` decodes a representative prompt once after model load, clears KV again, and then starts serving. Use it to warm first-touch CPU/GPU Hot-Cache paths before the first real request.
 - `--auto-learn` requires `--moe-hot-cache-warmup-prompt` and `--moe-hot-cache`. If the hot-cache file is empty, invalid, or unusable, the server first learns a full perf JSON from the warmup prompt without Hot-Cache lanes, overwrites `--moe-hot-cache`, then reloads with Hot-Cache. Later automatic updates reuse `--moe-hot-cache-update-rate` and write the current counters back to the same file.

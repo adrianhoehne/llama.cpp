@@ -10,6 +10,7 @@
 #include "llama-mmap.h"
 #include "llama-model.h"
 #include "moe-hot-cache/llama-moe-hot-cache.h"
+#include "moe-hot-cache/llama-moe-hot-cache-memory.h"
 #include "moe-hot-cache/llama-moe-hot-cache-perf.h"
 #include "llama-ext.h"
 #include "llama.h"
@@ -498,6 +499,7 @@ llama_context::llama_context(
 }
 
 llama_context::~llama_context() {
+    llama_moe_hot_cache_forget_graph_context(*this);
     if (!model.hparams.no_alloc) {
         for (size_t i = 0; i < backend_ptrs.size(); ++i) {
             ggml_backend_t             backend = backend_ptrs[i];
@@ -1406,8 +1408,9 @@ llm_graph_result * llama_context::process_ubatch(
     // the new graph parameters
     // in order to correctly reuse a graph, it's full topology has to be uniquely determined by these parameters
     const auto gparams = graph_params(res, ubatch, mctx, gtype, gphase);
-
-    if (!graph_reuse_disable && res->can_reuse(gparams)) {
+    llama_moe_hot_cache_graph_scope hot_cache_graph(
+            *this, model, !graph_reuse_disable && res->can_reuse(gparams));
+    if (hot_cache_graph.can_reuse_graph()) {
         //LLAMA_LOG_DEBUG("%s: reusing previous graph\n", __func__);
 
         // with pipeline parallelism, the previous graph_compute_async may still be running

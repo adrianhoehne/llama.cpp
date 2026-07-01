@@ -40,6 +40,7 @@ add_library(llama
             moe-hot-cache/llama-moe-hot-cache.cpp
             moe-hot-cache/llama-moe-hot-cache-ggml.cpp
             moe-hot-cache/llama-moe-hot-cache-graph.cpp
+            moe-hot-cache/llama-moe-hot-cache-memory.cpp
             moe-hot-cache/llama-moe-hot-cache-parser.cpp
             moe-hot-cache/llama-moe-hot-cache-perf-json.cpp
             moe-hot-cache/llama-moe-hot-cache-perf.cpp
