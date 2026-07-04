@@ -627,6 +627,31 @@ static ggml_backend_t llama_moe_hot_cache_primary_merge_backend(
     return llama_moe_hot_cache_backend_for_dev(sched, model.dev_layer(il));
 }
 
+// Multi-lane even-split can leave a layer with exactly one active worker lane.
+// In that case no ggml_add join node is created, so force an explicit bridge
+// back to the layer backend when the worker backend differs from the merge one.
+static ggml_tensor * llama_moe_hot_cache_bridge_single_branch_to_merge_backend(
+        const llm_graph_context & graph,
+             ggml_tensor * out,
+            ggml_backend_t branch_backend,
+            ggml_backend_t merge_backend,
+                 int   il,
+          const char * name) {
+    if (merge_backend != nullptr && branch_backend != nullptr && branch_backend != merge_backend) {
+        out = ggml_cont(graph.ctx0, out);
+        ggml_backend_sched_set_tensor_backend(graph.sched, out, merge_backend);
+        graph.cb(out, name, il);
+        ggml_build_forward_expand(graph.gf, out);
+        return out;
+    }
+
+    if (merge_backend != nullptr) {
+        ggml_backend_sched_set_tensor_backend(graph.sched, out, merge_backend);
+    }
+    graph.cb(out, name, il);
+    return out;
+}
+
 static ggml_backend_t llama_moe_hot_cache_pp_cold_backend(
         const llm_graph_context & graph,
         const llama_model & model,
@@ -1097,6 +1122,8 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_from_logits(
 
     std::vector<ggml_tensor *> branch_outputs;
     branch_outputs.reserve(cache.lanes.size() + 1);
+    std::vector<ggml_backend_t> branch_backends;
+    branch_backends.reserve(cache.lanes.size() + 1);
     std::vector<bool> branch_output_is_cold;
     branch_output_is_cold.reserve(cache.lanes.size() + 1);
     ggml_tensor * hot_count_total = nullptr;
@@ -1208,6 +1235,7 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_from_logits(
                 hot_branch.backend,
                 format("ffn_moe_hot%zu_slots", hot_branch.lane_index).c_str());
         branch_outputs.push_back(hot_branch.slots);
+        branch_backends.push_back(hot_branch.backend);
         branch_output_is_cold.push_back(false);
     }
 
@@ -1249,10 +1277,12 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_from_logits(
         graph.cb(cold_out, "ffn_moe_cold_out", il);
         cold_slots = merge_compact_slots(cold_out, cold_backend, "ffn_moe_cold_slots");
         branch_outputs.push_back(cold_slots);
+        branch_backends.push_back(cold_backend);
         branch_output_is_cold.push_back(true);
     }
 
     GGML_ASSERT(!branch_outputs.empty());
+    GGML_ASSERT(branch_outputs.size() == branch_backends.size());
     GGML_ASSERT(branch_outputs.size() == branch_output_is_cold.size());
 
     ggml_backend_t merge_backend = llama_moe_hot_cache_primary_merge_backend(sched, model, il);
@@ -1266,11 +1296,16 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_from_logits(
         ggml_build_forward_expand(gf, out);
     }
 
-    if (merge_backend != nullptr) {
-        ggml_backend_sched_set_tensor_backend(sched, out, merge_backend);
-    }
     if (branch_outputs.size() == 1) {
-        graph.cb(out, "ffn_moe_out", il);
+        out = llama_moe_hot_cache_bridge_single_branch_to_merge_backend(
+                graph,
+                out,
+                branch_backends[0],
+                merge_backend,
+                il,
+                "ffn_moe_out");
+    } else if (merge_backend != nullptr) {
+        ggml_backend_sched_set_tensor_backend(sched, out, merge_backend);
     }
 
     if (parallel_mode != 0 && !cparams.warmup && annotate_parallel_region && !hot_branches.empty()) {
@@ -1550,6 +1585,8 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_pp_dense_from_logit
 
     std::vector<ggml_tensor *> branch_outputs;
     branch_outputs.reserve(cache.lanes.size() + 1);
+    std::vector<ggml_backend_t> branch_backends;
+    branch_backends.reserve(cache.lanes.size() + 1);
     ggml_tensor * hot_count_total = nullptr;
 
     for (size_t lane_index = 0; lane_index < cache.lanes.size(); ++lane_index) {
@@ -1614,6 +1651,7 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_pp_dense_from_logit
                 lane_backend);
         graph.cb(lane_out, format("ffn_moe_hot%zu_pp_dense_out", lane_index).c_str(), il);
         branch_outputs.push_back(lane_out);
+        branch_backends.push_back(lane_backend);
     }
     if (hot_count_total != nullptr) {
         graph.cb(hot_count_total, "ffn_moe_hot_count_pp_dense", il);
@@ -1665,9 +1703,11 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_pp_dense_from_logit
                     cold_backend);
             graph.cb(cold_out, "ffn_moe_cold_pp_dense_out", il);
             branch_outputs.push_back(cold_out);
+            branch_backends.push_back(cold_backend);
     }
 
     GGML_ASSERT(!branch_outputs.empty());
+    GGML_ASSERT(branch_outputs.size() == branch_backends.size());
 
     ggml_backend_t merge_backend = llama_moe_hot_cache_primary_merge_backend(sched, model, il);
     ggml_tensor * out = branch_outputs[0];
@@ -1679,10 +1719,20 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_pp_dense_from_logit
         ggml_build_forward_expand(gf, out);
     }
 
-    if (merge_backend != nullptr) {
-        ggml_backend_sched_set_tensor_backend(sched, out, merge_backend);
+    if (branch_outputs.size() == 1) {
+        out = llama_moe_hot_cache_bridge_single_branch_to_merge_backend(
+                graph,
+                out,
+                branch_backends[0],
+                merge_backend,
+                il,
+                "ffn_moe_out_pp_dense");
+    } else {
+        if (merge_backend != nullptr) {
+            ggml_backend_sched_set_tensor_backend(sched, out, merge_backend);
+        }
+        graph.cb(out, "ffn_moe_out_pp_dense", il);
     }
-    graph.cb(out, "ffn_moe_out_pp_dense", il);
     return out;
 }
 
@@ -1829,6 +1879,8 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_pp_from_logits(
 
     std::vector<ggml_tensor *> branch_outputs;
     branch_outputs.reserve(cache.lanes.size() + 1);
+    std::vector<ggml_backend_t> branch_backends;
+    branch_backends.reserve(cache.lanes.size() + 1);
     ggml_tensor * hot_count_total = nullptr;
 
     for (size_t lane_index = 0; lane_index < cache.lanes.size(); ++lane_index) {
@@ -1908,6 +1960,7 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_pp_from_logits(
                 lane_backend,
                 format("ffn_moe_hot%zu_slots", lane_index).c_str(),
                 format("ffn_moe_hot%zu_slots_reduced", lane_index).c_str()));
+        branch_backends.push_back(lane_backend);
     }
     if (hot_count_total != nullptr) {
         graph.cb(hot_count_total, "ffn_moe_hot_count", il);
@@ -2001,9 +2054,11 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_pp_from_logits(
                     cold_backend,
                     "ffn_moe_cold_slots",
                     "ffn_moe_cold_slots_reduced"));
+        branch_backends.push_back(cold_backend);
     }
 
     GGML_ASSERT(!branch_outputs.empty());
+    GGML_ASSERT(branch_outputs.size() == branch_backends.size());
 
     ggml_tensor * out = branch_outputs[0];
     for (size_t i = 1; i < branch_outputs.size(); ++i) {
@@ -2014,10 +2069,20 @@ static ggml_tensor * llama_moe_hot_cache_build_moe_hot_multi_pp_from_logits(
         ggml_build_forward_expand(gf, out);
     }
 
-    if (merge_backend != nullptr) {
-        ggml_backend_sched_set_tensor_backend(sched, out, merge_backend);
+    if (branch_outputs.size() == 1) {
+        out = llama_moe_hot_cache_bridge_single_branch_to_merge_backend(
+                graph,
+                out,
+                branch_backends[0],
+                merge_backend,
+                il,
+                "ffn_moe_out");
+    } else {
+        if (merge_backend != nullptr) {
+            ggml_backend_sched_set_tensor_backend(sched, out, merge_backend);
+        }
+        graph.cb(out, "ffn_moe_out", il);
     }
-    graph.cb(out, "ffn_moe_out", il);
     return out;
 }
 
