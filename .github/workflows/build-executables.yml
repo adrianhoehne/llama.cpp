@@ -1,0 +1,394 @@
+name: Build executable artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      cuda_architectures:
+        description: "CUDA architectures to compile, separated by semicolons"
+        required: true
+        default: "61;75;86"
+      build_linux:
+        description: "Build Linux all-in package"
+        type: boolean
+        default: true
+      build_windows:
+        description: "Build Windows all-in package"
+        type: boolean
+        default: true
+  push:
+    branches:
+      - "**"
+    tags:
+      - "release-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CUDA_VERSION_WINDOWS: "12.4"
+  LEVEL_ZERO_VERSION: "1.28.2"
+  LEVEL_ZERO_UBUNTU_VERSION: "u24.04"
+  VULKAN_VERSION: "1.4.313.2"
+
+jobs:
+  linux-all:
+    if: ${{ github.event_name == 'push' || github.event.inputs.build_linux == 'true' }}
+    runs-on: ubuntu-24.04
+    container: nvidia/cuda:12.6.2-devel-ubuntu24.04
+    env:
+      CUDA_ARCHITECTURES: ${{ github.event.inputs.cuda_architectures || '61;75;86' }}
+      ONEAPI_ROOT: /opt/intel/oneapi
+
+    steps:
+      - name: Clone
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: "tools/ui/package-lock.json"
+
+      - name: Install Linux dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y \
+            build-essential \
+            cmake \
+            curl \
+            git \
+            glslc \
+            libgomp1 \
+            libssl-dev \
+            libvulkan-dev \
+            ninja-build \
+            spirv-headers \
+            wget
+
+      - name: Download and install oneAPI
+        run: |
+          cd /tmp
+          wget https://registrationcenter-download.intel.com/akdlm/IRC_NAS/56f7923a-adb8-43f3-8b02-2b60fcac8cab/intel-deep-learning-essentials-2025.3.3.16_offline.sh -O intel-deep-learning-essentials_offline.sh
+          bash intel-deep-learning-essentials_offline.sh -s -a --silent --eula accept
+
+      - name: Install Level Zero SDK
+        run: |
+          cd /tmp
+          wget -q "https://github.com/oneapi-src/level-zero/releases/download/v${LEVEL_ZERO_VERSION}/level-zero_${LEVEL_ZERO_VERSION}%2B${LEVEL_ZERO_UBUNTU_VERSION}_amd64.deb" -O level-zero.deb
+          wget -q "https://github.com/oneapi-src/level-zero/releases/download/v${LEVEL_ZERO_VERSION}/level-zero-devel_${LEVEL_ZERO_VERSION}%2B${LEVEL_ZERO_UBUNTU_VERSION}_amd64.deb" -O level-zero-devel.deb
+          apt-get install -y ./level-zero.deb ./level-zero-devel.deb
+
+      - name: ccache
+        uses: ggml-org/ccache-action@v1.2.21
+        with:
+          key: executables-linux-all
+          evict-old-files: 1d
+
+      - name: Build Linux executable with CUDA and Vulkan
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_RPATH='$ORIGIN' \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+            -DCMAKE_CUDA_ARCHITECTURES="${CUDA_ARCHITECTURES}" \
+            -DLLAMA_BUILD_BORINGSSL=ON \
+            -DGGML_BACKEND_DL=ON \
+            -DGGML_NATIVE=OFF \
+            -DGGML_CPU_ALL_VARIANTS=ON \
+            -DGGML_CUDA=ON \
+            -DGGML_CUDA_CUB_3DOT2=ON \
+            -DGGML_CUDA_NCCL=OFF \
+            -DGGML_VULKAN=ON \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_SERVER=ON \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_TOOLS=ON
+          cmake --build build --config Release -j $(nproc)
+
+      - name: Build Linux SYCL backend
+        shell: bash
+        run: |
+          source /opt/intel/oneapi/setvars.sh
+          cmake -S . -B build-sycl -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=icx \
+            -DCMAKE_CXX_COMPILER=icpx \
+            -DBUILD_SHARED_LIBS=ON \
+            -DGGML_BACKEND_DL=ON \
+            -DGGML_CPU=OFF \
+            -DGGML_CUDA=OFF \
+            -DGGML_NATIVE=OFF \
+            -DGGML_SYCL=ON \
+            -DGGML_SYCL_F16=ON \
+            -DGGML_VULKAN=OFF \
+            -DLLAMA_BUILD_COMMON=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_TOOLS=OFF
+          cmake --build build-sycl --config Release -j $(nproc) --target ggml-sycl
+          cp -P build-sycl/bin/libggml-sycl.so* build/bin/
+
+      - name: Copy runtime libraries
+        run: |
+          cp LICENSE build/bin/
+
+          for pattern in \
+            '/usr/local/cuda/lib64/libcudart.so*' \
+            '/usr/local/cuda/lib64/libcublas.so*' \
+            '/usr/local/cuda/lib64/libcublasLt.so*' \
+            '/usr/local/cuda/lib64/libnvrtc.so*' \
+            '/usr/lib/x86_64-linux-gnu/libvulkan.so*'; do
+            for file in $pattern; do
+              [ -e "$file" ] && cp -P "$file" build/bin/ || true
+            done
+          done
+
+          for pattern in \
+            'libsycl.so*' \
+            'libur_loader.so*' \
+            'libur_adapter_level_zero.so*' \
+            'libur_adapter_level_zero_v2.so*' \
+            'libur_adapter_opencl.so*' \
+            'libmkl_sycl_blas.so*' \
+            'libmkl_core.so*' \
+            'libmkl_tbb_thread.so*' \
+            'libtbb.so*' \
+            'libtbbmalloc.so*' \
+            'libimf.so*' \
+            'libintlc.so*' \
+            'libirng.so*' \
+            'libsvml.so*'; do
+            find "$ONEAPI_ROOT" -name "$pattern" -type f -exec cp -P {} build/bin/ \; 2>/dev/null || true
+            find "$ONEAPI_ROOT" -name "$pattern" -type l -exec cp -P {} build/bin/ \; 2>/dev/null || true
+          done
+
+      - name: Smoke test Linux binaries
+        run: |
+          test -x build/bin/llama-server
+          test -x build/bin/llama-cli
+          test -x build/bin/llama-bench
+          build/bin/llama-server --version
+          build/bin/llama-cli --version
+
+      - name: Pack Linux artifact
+        run: |
+          tar -czf llama-exp-linux-all-x64.tar.gz -C build/bin .
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: llama-exp-linux-all-x64.tar.gz
+          path: llama-exp-linux-all-x64.tar.gz
+
+  windows-all:
+    if: ${{ github.event_name == 'push' || github.event.inputs.build_windows == 'true' }}
+    runs-on: windows-2022
+    env:
+      CUDA_ARCHITECTURES: ${{ github.event.inputs.cuda_architectures || '61;75;86' }}
+      WINDOWS_BASEKIT_URL: https://registrationcenter-download.intel.com/akdlm/IRC_NAS/b60765d1-2b85-4e85-86b6-cb0e9563a699/intel-deep-learning-essentials-2025.3.3.18_offline.exe
+      WINDOWS_DPCPP_MKL: intel.oneapi.win.cpp-dpcpp-common:intel.oneapi.win.mkl.devel:intel.oneapi.win.dnnl:intel.oneapi.win.tbb.devel
+      LEVEL_ZERO_SDK_URL: https://github.com/oneapi-src/level-zero/releases/download/v1.28.2/level-zero-win-sdk-1.28.2.zip
+      ONEAPI_ROOT: C:/Program Files (x86)/Intel/oneAPI
+
+    steps:
+      - name: Clone
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: "tools/ui/package-lock.json"
+
+      - name: Install CUDA Toolkit
+        uses: ./.github/actions/windows-setup-cuda
+        with:
+          cuda_version: ${{ env.CUDA_VERSION_WINDOWS }}
+
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          curl.exe -o $env:RUNNER_TEMP\VulkanSDK-Installer.exe -L "https://sdk.lunarg.com/sdk/download/${env:VULKAN_VERSION}/windows/vulkansdk-windows-X64-${env:VULKAN_VERSION}.exe"
+          & "$env:RUNNER_TEMP\VulkanSDK-Installer.exe" --accept-licenses --default-answer --confirm-command install
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\${env:VULKAN_VERSION}"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\${env:VULKAN_VERSION}\bin"
+
+      - name: Download and install oneAPI
+        shell: bash
+        run: scripts/install-oneapi.bat "$WINDOWS_BASEKIT_URL" "$WINDOWS_DPCPP_MKL"
+
+      - name: Install Level Zero SDK
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "${{ env.LEVEL_ZERO_SDK_URL }}" -OutFile "level-zero-win-sdk.zip"
+          Expand-Archive -Path "level-zero-win-sdk.zip" -DestinationPath "C:/level-zero-sdk" -Force
+          "LEVEL_ZERO_V1_SDK_PATH=C:/level-zero-sdk" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Install Ninja
+        shell: pwsh
+        run: choco install ninja -y
+
+      - name: ccache
+        uses: ggml-org/ccache-action@v1.2.21
+        with:
+          key: executables-windows-all
+          evict-old-files: 1d
+
+      - name: Build Windows executable with CUDA and Vulkan
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
+          cmake -S . -B build -G "Ninja" ^
+            -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_CUDA_ARCHITECTURES="%CUDA_ARCHITECTURES%" ^
+            -DLLAMA_BUILD_BORINGSSL=ON ^
+            -DGGML_BACKEND_DL=ON ^
+            -DGGML_NATIVE=OFF ^
+            -DGGML_CPU_ALL_VARIANTS=ON ^
+            -DGGML_OPENMP=OFF ^
+            -DGGML_CUDA=ON ^
+            -DGGML_CUDA_CUB_3DOT2=ON ^
+            -DGGML_CUDA_NCCL=OFF ^
+            -DGGML_VULKAN=ON ^
+            -DLLAMA_BUILD_EXAMPLES=OFF ^
+            -DLLAMA_BUILD_SERVER=ON ^
+            -DLLAMA_BUILD_TESTS=OFF ^
+            -DLLAMA_BUILD_TOOLS=ON
+          cmake --build build --config Release -j %NUMBER_OF_PROCESSORS%
+
+      - name: Build Windows SYCL backend
+        shell: cmd
+        run: |
+          call "C:\Program Files (x86)\Intel\oneAPI\setvars.bat" intel64 --force
+          cmake -S . -B build-sycl -G "Ninja" ^
+            -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_C_COMPILER=cl ^
+            -DCMAKE_CXX_COMPILER=icx ^
+            -DBUILD_SHARED_LIBS=ON ^
+            -DGGML_BACKEND_DL=ON ^
+            -DGGML_CPU=OFF ^
+            -DGGML_CUDA=OFF ^
+            -DGGML_NATIVE=OFF ^
+            -DGGML_SYCL=ON ^
+            -DGGML_VULKAN=OFF ^
+            -DLLAMA_BUILD_COMMON=OFF ^
+            -DLLAMA_BUILD_EXAMPLES=OFF ^
+            -DLLAMA_BUILD_SERVER=OFF ^
+            -DLLAMA_BUILD_TESTS=OFF ^
+            -DLLAMA_BUILD_TOOLS=OFF
+          cmake --build build-sycl --config Release -j %NUMBER_OF_PROCESSORS% --target ggml-sycl
+          copy build-sycl\bin\ggml-sycl.dll build\bin\
+
+      - name: Copy runtime libraries
+        shell: pwsh
+        run: |
+          Copy-Item LICENSE build\bin\
+
+          Copy-Item "${env:CUDA_PATH}\bin\cudart64_*.dll" build\bin\ -ErrorAction SilentlyContinue
+          Copy-Item "${env:CUDA_PATH}\bin\cublas64_*.dll" build\bin\ -ErrorAction SilentlyContinue
+          Copy-Item "${env:CUDA_PATH}\bin\cublasLt64_*.dll" build\bin\ -ErrorAction SilentlyContinue
+          Copy-Item "${env:CUDA_PATH}\bin\nvrtc64_*.dll" build\bin\ -ErrorAction SilentlyContinue
+
+          Copy-Item "${env:VULKAN_SDK}\Bin\vulkan-1.dll" build\bin\ -ErrorAction SilentlyContinue
+
+          $oneapiBins = @(
+            "${env:ONEAPI_ROOT}\mkl\latest\bin",
+            "${env:ONEAPI_ROOT}\compiler\latest\bin",
+            "${env:ONEAPI_ROOT}\dnnl\latest\bin",
+            "${env:ONEAPI_ROOT}\tbb\latest\bin",
+            "${env:ONEAPI_ROOT}\tcm\latest\bin",
+            "${env:ONEAPI_ROOT}\umf\latest\bin"
+          )
+          $oneapiDlls = @(
+            "mkl_sycl_blas*.dll",
+            "mkl_core*.dll",
+            "mkl_tbb_thread*.dll",
+            "ur_adapter_level_zero*.dll",
+            "ur_adapter_opencl*.dll",
+            "ur_loader*.dll",
+            "ur_win_proxy_loader*.dll",
+            "sycl*.dll",
+            "svml_dispmd.dll",
+            "libmmd.dll",
+            "libiomp5md.dll",
+            "libsycl-*.spv",
+            "dnnl.dll",
+            "tbb12.dll",
+            "tcm.dll",
+            "libhwloc-*.dll",
+            "umf.dll"
+          )
+          foreach ($dir in $oneapiBins) {
+            foreach ($pattern in $oneapiDlls) {
+              Copy-Item "$dir\$pattern" build\bin\ -ErrorAction SilentlyContinue
+            }
+          }
+          Get-ChildItem "${env:ONEAPI_ROOT}", "${env:LEVEL_ZERO_V1_SDK_PATH}" -Recurse -Filter ze_loader.dll -ErrorAction SilentlyContinue |
+            Select-Object -First 1 |
+            Copy-Item -Destination build\bin\ -ErrorAction SilentlyContinue
+
+      - name: Smoke test Windows binaries
+        shell: pwsh
+        run: |
+          if (!(Test-Path .\build\bin\llama-server.exe)) { exit 1 }
+          if (!(Test-Path .\build\bin\llama-cli.exe)) { exit 1 }
+          if (!(Test-Path .\build\bin\llama-bench.exe)) { exit 1 }
+          .\build\bin\llama-server.exe --version
+          .\build\bin\llama-cli.exe --version
+
+      - name: Pack Windows artifact
+        shell: pwsh
+        run: |
+          7z a -snl llama-exp-win-all-x64.zip .\build\bin\*
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: llama-exp-win-all-x64.zip
+          path: llama-exp-win-all-x64.zip
+
+  publish-release:
+    if: ${{ startsWith(github.ref, 'refs/tags/release-') }}
+    needs:
+      - linux-all
+      - windows-all
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: llama-exp-linux-all-x64.tar.gz
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: llama-exp-win-all-x64.zip
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" \
+              llama-exp-linux-all-x64.tar.gz \
+              llama-exp-win-all-x64.zip \
+              --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              llama-exp-linux-all-x64.tar.gz \
+              llama-exp-win-all-x64.zip \
+              --title "${GITHUB_REF_NAME}" \
+              --notes "Executable llama.exp builds for Linux and Windows with CUDA, Vulkan, and SYCL backends."
+          fi
