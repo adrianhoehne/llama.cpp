@@ -19,7 +19,7 @@ on:
     branches:
       - "**"
     tags:
-      - "release-??-??-????"
+      - "release-*"
 
 permissions:
   contents: read
