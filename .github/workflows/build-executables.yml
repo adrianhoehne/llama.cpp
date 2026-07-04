@@ -113,6 +113,7 @@ jobs:
           cmake --build build --config Release -j $(nproc)
 
       - name: Build Linux SYCL backend
+        shell: bash
         run: |
           source /opt/intel/oneapi/setvars.sh
           cmake -S . -B build-sycl -G Ninja \
