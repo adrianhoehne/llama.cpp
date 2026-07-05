@@ -14,6 +14,18 @@ static void require_impl(bool condition, int line) {
 
 #define require(condition) require_impl((condition), __LINE__)
 
+static void set_env_var(const char * name, const char * value) {
+#if defined(_WIN32)
+    _putenv_s(name, value == nullptr ? "" : value);
+#else
+    if (value == nullptr) {
+        unsetenv(name);
+    } else {
+        setenv(name, value, 1);
+    }
+#endif
+}
+
 static bool has_selected_expert(const llama_moe_hot_cache_multi_plan & plan, uint32_t layer, uint32_t expert) {
     for (const auto & lane : plan.lanes) {
         for (const auto & selected : lane.selected) {
@@ -145,7 +157,7 @@ static void test_select_rejects_overflowing_layer_dummy_cost() {
 }
 
 static void test_select_multi_warm_fills_lanes_without_duplicates() {
-    unsetenv("LLAMA_MOE_HOT_CACHE_FILL_RANDOM");
+    set_env_var("LLAMA_MOE_HOT_CACHE_FILL_RANDOM", nullptr);
 
     const std::vector<llama_moe_hot_cache_entry> observed = {
         { 0, 0, 100 },
@@ -180,7 +192,7 @@ static void test_select_multi_warm_fills_lanes_without_duplicates() {
 }
 
 static void test_select_multi_hot_even_balances_same_layer() {
-    unsetenv("LLAMA_MOE_HOT_CACHE_FILL_RANDOM");
+    set_env_var("LLAMA_MOE_HOT_CACHE_FILL_RANDOM", nullptr);
 
     const std::vector<llama_moe_hot_cache_entry> observed = {
         { 2, 0, 100 },
@@ -213,7 +225,7 @@ static void test_select_multi_hot_even_balances_same_layer() {
 }
 
 static void test_select_multi_even_split_uses_budget_weighted_layer_bands() {
-    unsetenv("LLAMA_MOE_HOT_CACHE_FILL_RANDOM");
+    set_env_var("LLAMA_MOE_HOT_CACHE_FILL_RANDOM", nullptr);
 
     const std::vector<llama_moe_hot_cache_entry> observed = {
         { 0, 0, 800 }, { 1, 0, 700 }, { 2, 0, 600 }, { 3, 0, 500 },
@@ -256,7 +268,7 @@ static void test_select_multi_even_split_uses_budget_weighted_layer_bands() {
 }
 
 static void test_select_multi_random_fill_uses_unobserved_experts_when_enabled() {
-    setenv("LLAMA_MOE_HOT_CACHE_FILL_RANDOM", "1", 1);
+    set_env_var("LLAMA_MOE_HOT_CACHE_FILL_RANDOM", "1");
 
     const std::vector<llama_moe_hot_cache_entry> observed = {
         { 0, 0, 100 },
@@ -275,7 +287,7 @@ static void test_select_multi_random_fill_uses_unobserved_experts_when_enabled()
             { 50 },
             llama_moe_hot_cache_device_strategy::warm);
 
-    unsetenv("LLAMA_MOE_HOT_CACHE_FILL_RANDOM");
+    set_env_var("LLAMA_MOE_HOT_CACHE_FILL_RANDOM", nullptr);
 
     require(plan.selected_count() == 4);
     require(plan.used_bytes() == 50);
@@ -286,7 +298,7 @@ static void test_select_multi_random_fill_uses_unobserved_experts_when_enabled()
 }
 
 static void test_select_random_fill_is_enabled_by_default() {
-    unsetenv("LLAMA_MOE_HOT_CACHE_FILL_RANDOM");
+    set_env_var("LLAMA_MOE_HOT_CACHE_FILL_RANDOM", nullptr);
 
     const std::vector<llama_moe_hot_cache_entry> observed = {
         { 0, 0, 100 },
@@ -310,7 +322,7 @@ static void test_select_random_fill_is_enabled_by_default() {
 }
 
 static void test_select_multi_random_fill_is_enabled_by_default() {
-    unsetenv("LLAMA_MOE_HOT_CACHE_FILL_RANDOM");
+    set_env_var("LLAMA_MOE_HOT_CACHE_FILL_RANDOM", nullptr);
 
     const std::vector<llama_moe_hot_cache_entry> observed = {
         { 0, 0, 100 },
@@ -338,7 +350,7 @@ static void test_select_multi_random_fill_is_enabled_by_default() {
 }
 
 static void test_select_multi_random_fill_can_be_disabled() {
-    setenv("LLAMA_MOE_HOT_CACHE_FILL_RANDOM", "0", 1);
+    set_env_var("LLAMA_MOE_HOT_CACHE_FILL_RANDOM", "0");
 
     const std::vector<llama_moe_hot_cache_entry> observed = {
         { 0, 0, 100 },
@@ -357,7 +369,7 @@ static void test_select_multi_random_fill_can_be_disabled() {
             { 50 },
             llama_moe_hot_cache_device_strategy::warm);
 
-    unsetenv("LLAMA_MOE_HOT_CACHE_FILL_RANDOM");
+    set_env_var("LLAMA_MOE_HOT_CACHE_FILL_RANDOM", nullptr);
 
     require(plan.selected_count() == 1);
     require(plan.used_bytes() == 20);
