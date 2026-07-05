@@ -48,48 +48,19 @@ On the first start, look for log lines beginning with `MoE hot-cache auto-learn`
 
 The examples below use `llama-server` and keep the normal model path on the primary CUDA device. Replace `MODEL.gguf` and `/path/to/moe-perf-data` with your model and the directory or JSON data produced for the hot-cache planner.
 
-### Default cached-experts, one CUDA card
-
-Use this when one CUDA device should hold the normal graph/KV path and as many cached experts as the automatic budget allows. Remaining experts stay on CPU via `--cpu-moe`.
-
 The planner fills unused hot-cache budget with deterministic fallback experts by default, even when they were not present in the perf data.
-
-```sh
-./build/bin/llama-server \
-  --model MODEL.gguf \
-  --device CUDA0 \
-  --split-mode none \
-  --main-gpu 0 \
-  --n-gpu-layers 99 \
-  --cpu-moe \
-  --ctx-size 4096 \
-  --moe-hot-cache /path/to/moe-perf-data \
-  --moe-hot-cache-max-mib -1 \
-  --moe-hot-cache-auto-reserve-mib 1024 \
-  --moe-hot-cache-pp-reduce-merge on
-```
 
 ### Two CUDA cards
 
-Use this when `CUDA0` should remain the primary card for graph/KV/router/final merge and `CUDA1` should act as an additional expert lane. `even-split` is the default recommendation for multi-GPU hot-cache setups: each lane owns a contiguous layer band and fills that band with the hottest experts that fit its budget. Use `warm` only when you want to fill the primary lane first, and `hot-even` only when you explicitly want per-layer experts balanced across similar cards.
+Use this when `CUDA0` should remain the primary card for graph/KV/router/final merge and `CUDA1` should act as an additional expert lane. `even-split` is the default recommendation for multi-GPU hot-cache setups: each lane owns a contiguous layer band and fills that band with the hottest experts that fit its budget. 
+Use the previous config and add:
 
 ```sh
-./build/bin/llama-server \
-  --model MODEL.gguf \
-  --device CUDA0 \
-  --split-mode none \
-  --main-gpu 0 \
-  --n-gpu-layers 99 \
-  --cpu-moe \
-  --ctx-size 4096 \
-  --moe-hot-cache /path/to/moe-perf-data \
-  --moe-hot-cache-max-mib -1 \
-  --moe-hot-cache-auto-reserve-mib 1024 \
   --moe-hot-cache-second-device CUDA1 \
   --moe-hot-cache-second-max-mib -1 \
   --moe-hot-cache-second-auto-reserve-mib 512 \
-  --moe-hot-cache-device-strategy even-split \
-  --moe-hot-cache-pp-reduce-merge on
+
+  --moe-hot-cache-device-strategy even-split  <---  needs to be set only once regardles if 2 or 3 cards are setup.
 ```
 
 For a small primary GPU that should only run graph/KV/router/final merge, disable the primary expert cache and place experts on the second device:
@@ -104,7 +75,9 @@ For a small primary GPU that should only run graph/KV/router/final merge, disabl
   --cpu-moe \
   --ctx-size 4096 \
   --moe-hot-cache /path/to/moe-perf-data \
+
   --moe-hot-cache-max-mib 0 \
+
   --moe-hot-cache-second-device CUDA1 \
   --moe-hot-cache-second-max-mib -1 \
   --moe-hot-cache-second-auto-reserve-mib 512 \
@@ -114,29 +87,16 @@ For a small primary GPU that should only run graph/KV/router/final merge, disabl
 
 ### Three CUDA cards
 
-Use this when `CUDA0` is the primary card and `CUDA1`/`CUDA2` are additional expert lanes. This is the intended shape for one primary GPU plus two expert-only GPUs. `even-split` is recommended here as well so each GPU works on its own layer band instead of every layer spreading across every lane. Keep per-device reserve high enough for temporary buffers; reduce `--ctx-size` first if CUDA allocation fails.
+Use this when `CUDA0` is the primary card and `CUDA1`/`CUDA2` are additional expert lanes. This is the intended shape for one primary GPU plus two expert-only GPUs. `even-split` is recommended here as well so each GPU works on its own layer band instead of every layer spreading across every lane. Keep per-device reserve high enough for temporary buffers. Increase auto-reserve-mib if you run to OOM during inference.
+
+Take the config for 2 cards and add:
 
 ```sh
-./build/bin/llama-server \
-  --model MODEL.gguf \
-  --device CUDA0 \
-  --split-mode none \
-  --main-gpu 0 \
-  --n-gpu-layers 99 \
-  --cpu-moe \
-  --ctx-size 4096 \
-  --moe-hot-cache /path/to/moe-perf-data \
-  --moe-hot-cache-max-mib -1 \
-  --moe-hot-cache-auto-reserve-mib 1024 \
-  --moe-hot-cache-second-device CUDA1 \
-  --moe-hot-cache-second-max-mib -1 \
-  --moe-hot-cache-second-auto-reserve-mib 512 \
   --moe-hot-cache-third-device CUDA2 \
   --moe-hot-cache-third-max-mib -1 \
   --moe-hot-cache-third-auto-reserve-mib 512 \
-  --moe-hot-cache-device-strategy even-split \
-  --moe-hot-cache-pp-reduce-merge on
 ```
+
 
 Notes:
 
@@ -153,7 +113,7 @@ Notes:
 - A general speedup claim for two GPUs could not be validated on the available test hardware because the cards are very asymmetric. Treat the two-GPU examples as configuration starting points, not as benchmark guidance.
 
 These changes will probably never reach upstream llama because I broke the contribution rules hardly. I am a Java developer and the last time I wrote anything in C is, I even don't remember when it was, therefore, the bit of knowlegde of C that I had is gone. Secondly, this is a tool for me, I want it to function, I want it to be easy and I used other tools to create it faster.
-And lastly, I saw some discussions in the PRs and the tone is not what I would expect. I know especially big PRs are hard to overlook, but great features often create big PRs. I also hate big PRs. But, sometimes they are necessary. Anyway, I don't want to have such discussions, it's just a waste of time.
+And lastly, I saw some discussions in the PRs and the tone is not what I would expect. I know especially big PRs are hard to overlook, but great features often create big PRs. I also hate big PRs, but, sometimes they are necessary. Anyway, I don't want to have such discussions, it's just a waste of time.
 
 I gave my best to steer the AI to not do bullshit. After the most work was done, I started a refactoring round to achive SoC as good as necessary. I am not done yet, but for now it is ok. The goal make it easier understandable and also create as less friction for rebases as possible.
 
