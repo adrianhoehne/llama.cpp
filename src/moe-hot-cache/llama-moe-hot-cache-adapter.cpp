@@ -87,6 +87,12 @@ static llama_moe_hot_cache_graph_profile deepseek2_profile() {
     return qwen35_profile();
 }
 
+static llama_moe_hot_cache_graph_profile glm_dsa_profile() {
+    // GLM-5.2 GLM-DSA GGUFs share the DeepSeek2 graph hook and keep
+    // sigmoid/bias/normalization routing semantics in the hot-cache layer.
+    return deepseek2_profile();
+}
+
 static llama_moe_hot_cache_graph_profile glm4_moe_profile() {
     // GLM Flash MoE uses a logits router plus sigmoid probabilities and
     // selection bias. Its current profiles can have a very low hot-expert
@@ -104,6 +110,7 @@ static const llama_moe_hot_cache_model_adapter ADAPTERS[] = {
     { LLM_ARCH_MELLUM,    "mellum",    llama_moe_hot_cache_graph_kind::logits,     LLM_FFN_SILU },
     { LLM_ARCH_OPENAI_MOE, "gpt-oss",  llama_moe_hot_cache_graph_kind::logits,     LLM_FFN_SWIGLU_OAI_MOE },
     { LLM_ARCH_DEEPSEEK2, "deepseek2", llama_moe_hot_cache_graph_kind::logits,     LLM_FFN_SILU },
+    { LLM_ARCH_GLM_DSA,   "glm-dsa",   llama_moe_hot_cache_graph_kind::logits,     LLM_FFN_SILU },
     { LLM_ARCH_GLM4_MOE,  "glm4moe",   llama_moe_hot_cache_graph_kind::logits,     LLM_FFN_SILU },
 };
 
@@ -234,6 +241,8 @@ llama_moe_hot_cache_graph_profile llama_moe_hot_cache_model_adapter::profile() c
             return openai_moe_profile();
         case LLM_ARCH_DEEPSEEK2:
             return deepseek2_profile();
+        case LLM_ARCH_GLM_DSA:
+            return glm_dsa_profile();
         case LLM_ARCH_GLM4_MOE:
             return glm4_moe_profile();
         default:

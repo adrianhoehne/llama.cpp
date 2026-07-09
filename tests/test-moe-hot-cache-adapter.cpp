@@ -79,6 +79,12 @@ static void test_find_supported_adapters() {
     require(deepseek2->graph_kind == llama_moe_hot_cache_graph_kind::logits);
     require(deepseek2->ffn_op == LLM_FFN_SILU);
 
+    const auto * glm_dsa = llama_moe_hot_cache_find_model_adapter(LLM_ARCH_GLM_DSA);
+    require(glm_dsa != nullptr);
+    require(std::string(glm_dsa->name) == "glm-dsa");
+    require(glm_dsa->graph_kind == llama_moe_hot_cache_graph_kind::logits);
+    require(glm_dsa->ffn_op == LLM_FFN_SILU);
+
     const auto * glm4_moe = llama_moe_hot_cache_find_model_adapter(LLM_ARCH_GLM4_MOE);
     require(glm4_moe != nullptr);
     require(std::string(glm4_moe->name) == "glm4moe");
@@ -116,6 +122,9 @@ static void test_graph_kind_capability_checks() {
 
     require(llama_moe_hot_cache_adapter_supports_graph_kind(LLM_ARCH_DEEPSEEK2, llama_moe_hot_cache_graph_kind::logits));
     require(!llama_moe_hot_cache_adapter_supports_graph_kind(LLM_ARCH_DEEPSEEK2, llama_moe_hot_cache_graph_kind::qwen35_ffn));
+
+    require(llama_moe_hot_cache_adapter_supports_graph_kind(LLM_ARCH_GLM_DSA, llama_moe_hot_cache_graph_kind::logits));
+    require(!llama_moe_hot_cache_adapter_supports_graph_kind(LLM_ARCH_GLM_DSA, llama_moe_hot_cache_graph_kind::qwen35_ffn));
 
     require(llama_moe_hot_cache_adapter_supports_graph_kind(LLM_ARCH_GLM4_MOE, llama_moe_hot_cache_graph_kind::logits));
     require(!llama_moe_hot_cache_adapter_supports_graph_kind(LLM_ARCH_GLM4_MOE, llama_moe_hot_cache_graph_kind::qwen35_ffn));
@@ -183,6 +192,15 @@ static void test_profile_defaults_are_arch_specific() {
     require(deepseek2.cpu_decode_routing_max_tokens == 1);
     require(deepseek2.pp_dense);
     require(deepseek2.pp_primary_cold_backend);
+
+    const auto glm_dsa = llama_moe_hot_cache_graph_profile_for_arch(LLM_ARCH_GLM_DSA);
+    require(glm_dsa.cpu_decode_routing);
+    require(glm_dsa.decode_direct_merge);
+    require(glm_dsa.merge_sum_rows);
+    require(!glm_dsa.branch_reduce_merge);
+    require(glm_dsa.cpu_decode_routing_max_tokens == 1);
+    require(glm_dsa.pp_dense);
+    require(glm_dsa.pp_primary_cold_backend);
 
     const auto glm4_moe = llama_moe_hot_cache_graph_profile_for_arch(LLM_ARCH_GLM4_MOE);
     require(glm4_moe.cpu_decode_routing);

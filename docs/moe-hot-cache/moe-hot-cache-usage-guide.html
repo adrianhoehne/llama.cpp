@@ -498,9 +498,16 @@
           This page is the operational companion to the
           <a href="moe-hot-cache-architecture-explainer.html">architecture explainer</a>.
           It assumes an already supported MoE architecture such as Qwen35Moe, Qwen3Next, Gemma4, Mellum,
-          GPT-OSS, DeepSeek2-family MoE exports such as GLM Flash, or native GLM4 MoE.
+          GPT-OSS, DeepSeek2-family MoE exports such as GLM Flash, GLM-DSA / GLM-5.2, or native GLM4 MoE.
           The key rule is simple: keep the normal MoE experts on the CPU with <code>--cpu-moe</code>,
           then add a selected GPU copy through <code>--moe-hot-cache</code>.
+        </p>
+        <p>
+          GLM-DSA support is experimental. It has been validated only with the small
+          GLM-5.2-0.8B-A0.8B GGUF so far; the full GLM-5.2 model is untested. The adapter
+          assumes <code>general.architecture = glm-dsa</code> and a single expert group
+          (<code>expert_group_count</code> 0 or 1). Models with <code>expert_group_count &gt; 1</code>
+          stay on the standard MoE path until grouped router masking is implemented and tested.
         </p>
       </div>
 
@@ -1179,7 +1186,7 @@ MoE hot-cache apply: mode = manual, rate = 100.00%, exchanged = ...</code></pre>
               <tr>
                 <td><code>LLAMA_MOE_HOT_CACHE_PP_DENSE</code></td>
                 <td>Boolean, profile-dependent default</td>
-                <td>Controls whether supported adapters use the dense prompt-processing hot-cache graph for real multi-token PP batches. Qwen35Moe, Qwen3Next, Gemma4, Mellum, GPT-OSS, DeepSeek2, and GLM4 MoE profiles enable it by default. Set it to <code>0</code>, <code>off</code>, or <code>false</code> for A/B comparisons against the older sparse PP path. It does not affect one-token decode.</td>
+                <td>Controls whether supported adapters use the dense prompt-processing hot-cache graph for real multi-token PP batches. Qwen35Moe, Qwen3Next, Gemma4, Mellum, GPT-OSS, DeepSeek2, GLM-DSA, and GLM4 MoE profiles enable it by default. Set it to <code>0</code>, <code>off</code>, or <code>false</code> for A/B comparisons against the older sparse PP path. It does not affect one-token decode.</td>
               </tr>
               <tr>
                 <td><code>LLAMA_MOE_HOT_CACHE_PP_DENSE_MIN_TOKENS</code></td>
@@ -1252,6 +1259,7 @@ MoE hot-cache apply: mode = manual, rate = 100.00%, exchanged = ...</code></pre>
           <span class="pill">Mellum</span>
           <span class="pill">GPT-OSS</span>
           <span class="pill">DeepSeek2 / GLM Flash</span>
+          <span class="pill">GLM-DSA / GLM-5.2</span>
           <span class="pill">GLM4 MoE</span>
           <span class="pill"><span class="warn">Normal models:</span>&nbsp;use standard llama.cpp path</span>
         </div>

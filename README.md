@@ -20,7 +20,10 @@ Supported:
 - Mellum MoE models
 - GPT-OSS MoE models
 - DeepSeek2-family MoE models, including GLM Flash MoE GGUF exports
+- GLM-DSA / GLM-5.2 MoE models (experimental; validated only with the small GLM-5.2-0.8B-A0.8B GGUF so far. The full GLM-5.2 model is untested.)
 - Native GLM4 MoE models
+
+GLM-DSA support assumes the GGUF reports `general.architecture = glm-dsa` and uses a single expert group (`expert_group_count` 0 or 1). Grouped GLM-DSA routers with `expert_group_count > 1` are intentionally bypassed by the hot-cache path until group masking semantics are implemented and tested.
 
 ## Quickstart: one GPU with Auto-Learn
 

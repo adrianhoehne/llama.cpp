@@ -818,6 +818,7 @@ struct llama_moe_hot_cache_router_selection {
 
 static bool llama_moe_hot_cache_uses_prob_router(const llama_moe_hot_cache_model_adapter & adapter) {
     return adapter.arch == LLM_ARCH_DEEPSEEK2 ||
+           adapter.arch == LLM_ARCH_GLM_DSA ||
            adapter.arch == LLM_ARCH_GLM4_MOE;
 }
 
