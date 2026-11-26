@@ -1,3 +1,6 @@
+This is the end my friend. llama.cpp does got progress on the same idea, still not all features in but they're progress is visible and fast. Therefore, I will archive this branch and will no longer work on it, especially because the rebase work doesn't pay off anymore. However, I wish everyone reading this the best. Be nice, have fun and a good life. Say bye to this project ... bye :)
+
+
 # Experimental MoE hot-cache fork
 
 This fork adds an experimental MoE expert hot-cache path for llama.cpp. The goal is faster token generation for large MoE models on systems where the model has to be split between CPU/RAM and a smaller CUDA GPU.
