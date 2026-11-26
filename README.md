@@ -1,4 +1,4 @@
-This is the end my friend. llama.cpp does got progress on the same idea, still not all features in but they're progress is visible and fast. Therefore, I will archive this branch and will no longer work on it, especially because the rebase work doesn't pay off anymore. However, I wish everyone reading this the best. Be nice, have fun and a good life. Say bye to this project ... bye :)
+This is the end my friend. llama.cpp does good progress on the same idea, still not all features in but their progress is visible and fast. Therefore, I will archive this branch and will no longer work on it, especially because the rebase work doesn't pay off anymore. However, I wish everyone reading this the best. Be nice, have fun and a good life. Say bye to this project ... bye :)
 
 
 # Experimental MoE hot-cache fork
